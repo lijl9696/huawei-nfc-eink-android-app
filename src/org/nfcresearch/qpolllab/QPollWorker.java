@@ -4,6 +4,7 @@ import android.nfc.Tag;
 import android.nfc.tech.NfcA;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
@@ -83,7 +84,18 @@ public final class QPollWorker {
         invoke("setReaderMode", new Class<?>[]{IBinder.class, Class.forName("android.nfc.IAppCallback"),
                 int.class, Bundle.class, String.class}, token, callback, flags, extras, android.os.Process.myUid()==2000?"com.android.shell":"android");
     }
+    private static boolean isK60Ultra() {
+        String device = Build.DEVICE.toLowerCase(java.util.Locale.ROOT);
+        String model = Build.MODEL.toLowerCase(java.util.Locale.ROOT);
+        // Xiaomi 13T Pro shares the corot device identifier with Redmi K60 Ultra.
+        return device.equals("corot") || model.equals("23078rk5bc")
+                || model.contains("k60 ultra") || model.contains("k60 至尊");
+    }
+
+    private static final String QTAG_BLOCKED = "当前设备的 QTag 兼容性未验证。为防止 NFC 服务退出，已拦截 QTag 测试、屏幕检查和刷屏。请运行设备 / NFC 检查查看诊断信息。";
+
     private static int qtag(int action) throws Exception {
+        if (isK60Ultra()) throw new IllegalStateException(QTAG_BLOCKED);
         return (Integer) invoke("sendVendorNciMessage", new Class<?>[]{int.class,int.class,int.class,byte[].class},
                 1, 15, 112, new byte[]{0x31, (byte) action});
     }
@@ -174,6 +186,18 @@ public final class QPollWorker {
             try (RandomAccessFile lockFile = new RandomAccessFile(args[3], "rw"); FileLock lock = lockFile.getChannel().tryLock()) {
                 if (lock == null) throw new IllegalStateException("另一轮测试正在运行");
                 try {
+                boolean blockedDevice = isK60Ultra();
+                if (blockedDevice) {
+                    emit("DEVICE", Build.MODEL + " / " + Build.DEVICE + " / SDK " + Build.VERSION.SDK_INT);
+                    if (mode.equals("qtag") || panelOperation) {
+                        throw new IllegalStateException(QTAG_BLOCKED);
+                    }
+                    if (mode.equals("inspect")) {
+                        emit("CHIP", ChipInfo.inspect());
+                        emit("END", QTAG_BLOCKED + " 本次诊断仅读取设备与固件配置，未发送 NFC 指令。");
+                        return;
+                    }
+                }
                 init();
                 if (args[0].equals("inspect")) {
                     emit("CHIP",ChipInfo.inspect());
